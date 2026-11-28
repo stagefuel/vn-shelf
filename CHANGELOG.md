@@ -4,7 +4,9 @@ All notable changes to VN Shelf. Download any version from the
 [Releases page](https://github.com/stagefuel/vn-shelf/releases). From 0.3.0 on, VN Shelf can
 update itself (Settings → Updates).
 
-## Unreleased
+## 0.15.2
+
+Download from the archive a VN that's in your library from another PC.
 
 ### Fixed
 - The archive can download a VN that's in your library from another PC but not installed on this
