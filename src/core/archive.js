@@ -394,13 +394,13 @@ class DownloadQueue {
   list() { return this.jobs.map(({ abort, ...j }) => j); }
 
   /** item: an index item; source: the index's source; dest: folder for its files. */
-  add(item, { source, dest }) {
-    if (this.jobs.some((j) => j.key === item.path && !['done', 'error'].includes(j.state))) return null;
+  add(item, { source, dest, gameId = null }) {
+    if (this.jobs.some((j) => j.key === item.path && !['done', 'error', 'installed'].includes(j.state))) return null;
     this.jobs = this.jobs.filter((j) => j.key !== item.path);
     const base = item.kind === 'folder' ? item.path : path.posix.dirname(item.path);
     const job = {
       key: item.path, title: item.title, vids: item.vids || [], igdb: item.igdb || null, part: item.part || null,
-      source, dest, state: 'queued', received: 0, total: item.size || 0, done: [],
+      source, dest, gameId, state: 'queued', received: 0, total: item.size || 0, done: [],
       files: (item.files || []).map((f) => ({ remote: f.remote, rel: path.posix.relative(base, f.path), size: f.size })),
       added: Date.now(),
     };

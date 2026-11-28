@@ -1017,6 +1017,19 @@ function jobChanged(j) {
   return j;
 }
 
+/**
+ * Which library game an archive item is. Several versions/parts of one VN: only the one you
+ * downloaded counts (by vids alone, any one of them would mark them all).
+ */
+function archiveGameMatcher(items, games) {
+  const inLib = new Map(games.filter((g) => g.vndbId).map((g) => [g.vndbId, g.id]));
+  const byKey = new Map(games.filter((g) => g.archiveKey).map((g) => [g.archiveKey, g.id]));
+  const sib = (it) => (it.vids || []).slice().sort().join(',') || it.path;
+  const siblings = new Map();
+  for (const it of items) siblings.set(sib(it), (siblings.get(sib(it)) || 0) + 1);
+  return (it) => byKey.get(it.path) || (siblings.get(sib(it)) === 1 ? (it.vids || []).map((v) => inLib.get(v)).find(Boolean) : null) || null;
+}
+
 /** After a download: extract it, then add the game to the library with its VNDB entry. */
 async function installDownloaded(job) {
   const dir = job.dest;
@@ -1040,6 +1053,17 @@ async function installDownloaded(job) {
     }
     found.sort((a, b) => b.score - a.score || a.dir.length - b.dir.length);
     const pick = found[0];
+    const existing = job.gameId ? await library.get(job.gameId).catch(() => null) : null;
+    if (existing) {
+      // Already in the library from another PC: this is its copy on this PC.
+      await useProgram(existing.id, await resolveProgram(pick.exe));
+      await config.setGame(existing.id, { installDir: pick.dir });
+      if (!existing.archiveKey) await library.update(existing.id, { archiveKey: job.key });
+      send('games-changed');
+      job.state = 'installed';
+      notify(job.title, mainText('archiveReadyBody'));
+      return jobChanged(job);
+    }
     const match = job.vids && job.vids[0] ? await vndb.bestMatch(job.vids[0]).catch(() => null) : null;
     const [r] = await api.importGames([{ exe: pick.exe, dir: pick.dir, title: job.title, match }]);
     if (!r || r.error) throw new Error((r && r.error) || 'Couldn\'t add the game.');
@@ -2006,20 +2030,17 @@ const api = {
     const briefs = (await vndbCached(`archive-briefs-${vids.length}-${index.generated || ''}`, () => vndb.fetchBriefs(vids)).catch(() => null)) || [];
     const byId = new Map(briefs.map((b) => [b.vndbId, b]));
     const games = library ? await library.list({ maxAge: STATUS_MAX_AGE }) : [];
-    const inLib = new Map(games.filter((g) => g.vndbId).map((g) => [g.vndbId, g.id]));
-    const byKey = new Map(games.filter((g) => g.archiveKey).map((g) => [g.archiveKey, g.id]));
-    // Several versions/parts of one VN: only the one you downloaded counts as in the library
-    // (by vids alone, any one of them would mark them all).
-    const siblings = new Map();
-    for (const it of items) { const k = (it.vids || []).slice().sort().join(',') || it.path; siblings.set(k, (siblings.get(k) || 0) + 1); }
+    const gameFor = archiveGameMatcher(items, games);
+    // The library is shared between PCs; only a game found on this PC counts as installed.
+    const here = new Set();
+    await Promise.all(games.map(async (g) => { const l = local(g.id); if (l.exePath && (await fsu.exists(l.exePath))) here.add(g.id); }));
     const cache = config.data.vndb ? (await fsu.readJson(vndbCacheFile(), null)) || {} : {};
     const onList = new Set(Object.keys(cache.entries || {}));
     return {
       generated: index.generated || null,
       items: items.map((it) => {
         const b = (it.vids || []).map((v) => byId.get(v)).find(Boolean);
-        const sk = (it.vids || []).slice().sort().join(',') || it.path;
-        const gid = byKey.get(it.path) || (siblings.get(sk) === 1 ? (it.vids || []).map((v) => inLib.get(v)).find(Boolean) : null);
+        const gid = gameFor(it);
         const pl = unpack.plan((it.files || []).map((f) => f.path));
         return {
           key: it.path, title: it.title, titleEn: it.titleEn || (b && b.title) || null, group: it.group, kind: it.kind,
@@ -2027,7 +2048,7 @@ const api = {
           size: it.size || 0, fileCount: (it.files || []).length, added: it.added || null,
           disc: !pl.extract.length && pl.discs.length > 0,
           image: b ? b.image : null, released: b ? b.released : null, developer: b ? b.developer : null,
-          gameId: gid || null, onList: (it.vids || []).some((v) => onList.has(v)),
+          gameId: gid || null, here: !!gid && here.has(gid), onList: (it.vids || []).some((v) => onList.has(v)),
         };
       }),
     };
@@ -2043,7 +2064,9 @@ const api = {
     const name = safeName(`${it.title}${it.part ? ` ${it.part}` : it.edition && it.edition !== it.title ? ` (${it.edition})` : ''}`);
     let dest = path.join(archiveDownloadDir(), name);
     for (let n = 2; fs.existsSync(dest) && !archiveQueue.jobs.some((j) => j.dest === dest); n++) dest = path.join(archiveDownloadDir(), `${name} (${n})`);
-    archiveQueue.add(it, { source: index.source, dest });
+    // In the library from another PC: the download becomes that game's copy here, not a second entry.
+    const gid = library ? archiveGameMatcher(index.items || [], await library.list({ maxAge: STATUS_MAX_AGE }))(it) : null;
+    archiveQueue.add(it, { source: index.source, dest, gameId: gid && !(local(gid).exePath && fs.existsSync(local(gid).exePath)) ? gid : null });
     return archiveQueue.list();
   },
 

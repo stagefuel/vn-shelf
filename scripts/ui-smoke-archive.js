@@ -161,6 +161,18 @@ async function until(what, fn, ms = 30000) {
     await until('card says In library', () => page.locator('#archiveView .card:has-text("Game A") .badge').textContent().then((x) => /library/i.test(x)));
     await shot(page, 'a03-installed');
 
+    // ---- in the library but not on this PC (added on another PC, or its files are gone): ↓ again
+    // makes the download this game's copy here, not a second library entry
+    fs.renameSync(path.join(downloads, 'ゲームA'), path.join(downloads, 'gone'));
+    await page.click('#archiveView button[title="Refresh"]');
+    await until('card says Not on this PC', () => page.locator('#archiveView .card:has-text("Game A") .badge').textContent().then((x) => /this PC/i.test(x)));
+    await page.click('#archiveView .card:has-text("Game A") button');
+    await until('installed again', () => page.evaluate(() => vns.call('listGames')).then((gs) => gs.some((g) => g.vndbId === 'v501' && g.installed)), 60000);
+    const again = (await page.evaluate(() => vns.call('listGames'))).filter((g) => g.vndbId === 'v501');
+    result.redownloadSameEntry = again.length === 1 && again[0].id === ga.id;
+    await until('card says In library again', () => page.locator('#archiveView .card:has-text("Game A") .badge').textContent().then((x) => /library/i.test(x)));
+    fs.rmSync(path.join(downloads, 'gone'), { recursive: true, force: true });
+
     // ---- uploading: only for accounts allowed to; pinned to the VNDB entry and a release
     result.noUploadWithoutRights = !(await page.locator('#archiveUpload').count());
     fbq.users.reader.upload = true; // the admin grants upload

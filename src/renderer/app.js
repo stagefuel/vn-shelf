@@ -1044,7 +1044,7 @@ function archiveGroups() {
     return {
       ...g, first, parts, title: first.title, titleEn: first.titleEn, image: g.items.map((i) => i.image).find(Boolean) || null,
       group: first.group, vids: first.vids, onList: g.items.some((i) => i.onList),
-      gameIds: g.items.map((i) => i.gameId).filter(Boolean),
+      gameIds: g.items.filter((i) => i.here).map((i) => i.gameId), // installed on this PC (the library is shared)
       size: g.items.reduce((n, i) => n + i.size, 0),
       added: g.items.map((i) => i.added || '').sort().pop() || null,
       label: (i) => i.part || i.edition || baseName(i.key),
@@ -1067,17 +1067,18 @@ function archiveGet(g) {
 async function archiveChooser(g) {
   const draw = (box) => replaceKids(box, g.items.map((it) => {
     const job = jobFor(it.key);
-    const state = it.gameId ? h('span', { class: 'good small' }, t('In library'))
-      : job && !['error'].includes(job.state) ? h('span', { class: 'dim small' }, JOB_TEXT()[job.state] || job.state) : null;
+    const state = it.here ? h('span', { class: 'good small' }, t('In library'))
+      : job && !['error', 'installed'].includes(job.state) ? h('span', { class: 'dim small' }, JOB_TEXT()[job.state] || job.state)
+        : it.gameId ? h('span', { class: 'dim small' }, t('Not on this PC')) : null;
     return h('div', { class: 'chooserow' },
       h('div', { class: 'chooselabel' }, h('div', {}, g.label(it)),
         h('div', { class: 'dim small' }, [sizeText(it.size), it.disc ? t('disc image, install it yourself') : null].filter(Boolean).join(' · '))),
       state,
-      !it.gameId && (!job || job.state === 'error') ? h('button', { class: 'small primary', onclick: async () => { await startArchiveDownload(it); draw(box); } }, '↓') : null);
+      !it.here && (!job || ['error', 'installed'].includes(job.state)) ? h('button', { class: 'small primary', onclick: async () => { await startArchiveDownload(it); draw(box); } }, '↓') : null);
   }));
   const box = h('div', { class: 'chooser' });
   draw(box);
-  const missing = g.items.filter((it) => !it.gameId && !jobFor(it.key));
+  const missing = g.items.filter((it) => !it.here && (!jobFor(it.key) || jobFor(it.key).state === 'installed'));
   const v = await dialog({
     title: shownTitle({ title: g.titleEn || g.title, titleAlt: g.title }),
     text: g.parts ? t('{n} parts', { n: g.items.length }) : t('{n} versions', { n: g.items.length }),
@@ -1166,11 +1167,12 @@ function archiveItemCard(it) {
   const art = h('div', { class: 'art' },
     it.image ? h('img', { src: it.image, alt: '', loading: 'lazy', draggable: 'false' }) : h('div', { class: 'placeholder' }, shownTitle(shown)));
   const job = jobFor(it.key);
-  if (it.gameId) art.append(h('span', { class: 'badge synced' }, t('In library')));
-  else if (job) art.append(h('span', { class: 'badge pending' }, JOB_TEXT()[job.state] || job.state));
+  if (it.here) art.append(h('span', { class: 'badge synced' }, t('In library')));
+  else if (job && job.state !== 'installed') art.append(h('span', { class: 'badge pending' }, JOB_TEXT()[job.state] || job.state));
+  else if (it.gameId) art.append(h('span', { class: 'badge' }, t('Not on this PC')));
   else if (it.onList) art.append(h('span', { class: 'badge' }, t('On My List')));
-  const dl = !it.gameId && (!job || ['installed', 'error'].includes(job.state)) ? h('button', { class: 'small primary', title: t('Download'), onclick: (ev) => { ev.stopPropagation(); startArchiveDownload(it); } }, `↓ ${sizeText(it.size)}`) : null;
-  return h('div', { class: 'card listcard', onclick: () => (it.gameId ? openDetail(it.gameId) : archiveItemDialog(it)) },
+  const dl = !it.here && (!job || ['installed', 'error'].includes(job.state)) ? h('button', { class: 'small primary', title: t('Download'), onclick: (ev) => { ev.stopPropagation(); startArchiveDownload(it); } }, `↓ ${sizeText(it.size)}`) : null;
+  return h('div', { class: 'card listcard', onclick: () => (it.here ? openDetail(it.gameId) : archiveItemDialog(it)) },
     art,
     h('div', { class: 'title' }, shownTitle(shown)),
     h('div', { class: 'sub' }, [it.group, it.part, it.edition].filter(Boolean).join(' · ')),
